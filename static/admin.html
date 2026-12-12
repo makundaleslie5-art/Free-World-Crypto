@@ -739,11 +739,12 @@ async function loadOperations(view) {
     document.getElementById("operationsSubtitle").textContent = config.subtitle;
     const target = document.getElementById("operationsContent");
     const notice = document.getElementById("operationsNotice");
+    const priorSearch = document.getElementById("operationSearch")?.value || "";
     target.textContent = "Loading...";
     notice.classList.add("hidden");
     const searchable = ["wallets", "transactions", "audit"].includes(view);
     const filterMarkup = searchable
-        ? '<div class="user-toolbar"><input id="operationSearch" type="search" placeholder="Search email, symbol or action..." autocomplete="off">' +
+        ? '<div class="user-toolbar"><input id="operationSearch" type="search" value="'+escapeHtml(priorSearch)+'" placeholder="Search email, symbol or action..." autocomplete="off">' +
           (view === "transactions" ? '<select id="operationSide" class="secondary-btn"><option value="">All sides</option><option value="buy">Buy</option><option value="sell">Sell</option></select>' : '') +
           '<button class="secondary-btn" id="operationSearchButton">Search</button></div>'
         : '';
