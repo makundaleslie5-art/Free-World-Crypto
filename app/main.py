@@ -613,3 +613,48 @@ def admin_diagnostic(
             verify_admin_password(request.password, stored) if stored else False
         ),
     }
+
+class AdminBootstrapRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=14, max_length=128)
+
+
+@app.post("/internal/admin-bootstrap", status_code=201)
+def one_time_admin_bootstrap(
+    request: AdminBootstrapRequest,
+    x_bootstrap_secret: str | None = Header(default=None),
+):
+    expected_secret = os.environ.get("ADMIN_BOOTSTRAP_SECRET", "")
+    if (
+        not expected_secret
+        or not x_bootstrap_secret
+        or not secrets.compare_digest(x_bootstrap_secret, expected_secret)
+    ):
+        raise HTTPException(status_code=404, detail="Not found.")
+
+    if database_backend() != "postgresql":
+        raise HTTPException(status_code=503, detail="Bootstrap is only available on the production database.")
+
+    email = request.email.strip().lower()
+    if not __import__("re").fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+        raise HTTPException(status_code=422, detail="Enter a valid email address.")
+
+    with get_connection() as connection:
+        connection.execute("LOCK TABLE admin_users IN EXCLUSIVE MODE")
+        existing = connection.execute(
+            "SELECT COUNT(*) AS total FROM admin_users"
+        ).fetchone()["total"]
+
+        if existing:
+            raise HTTPException(status_code=409, detail="An administrator already exists. Bootstrap is permanently disabled.")
+
+        connection.execute(
+            """
+            INSERT INTO admin_users (email, password_hash, role)
+            VALUES (?, ?, 'super_admin')
+            """,
+            (email, hash_password(request.password)),
+        )
+
+    return {"message": "Super Admin created. One-time bootstrap is now disabled."}
+
