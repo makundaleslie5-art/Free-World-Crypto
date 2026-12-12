@@ -741,22 +741,33 @@ async function loadOperations(view) {
     const notice = document.getElementById("operationsNotice");
     target.textContent = "Loading...";
     notice.classList.add("hidden");
+    const searchable = ["wallets", "transactions", "audit"].includes(view);
+    const filterMarkup = searchable
+        ? '<div class="user-toolbar"><input id="operationSearch" type="search" placeholder="Search email, symbol or action..." autocomplete="off">' +
+          (view === "transactions" ? '<select id="operationSide" class="secondary-btn"><option value="">All sides</option><option value="buy">Buy</option><option value="sell">Sell</option></select>' : '') +
+          '<button class="secondary-btn" id="operationSearchButton">Search</button></div>'
+        : '';
+    target.innerHTML = filterMarkup + '<div id="operationResults">Loading...</div>';
+    const results = document.getElementById("operationResults");
     try {
-        const response = await fetch(config.endpoint, {headers:{"Authorization":"Bearer "+adminToken}});
+        const params = new URLSearchParams({limit:"50", offset:"0"});
+        if (searchable) params.set("search", document.getElementById("operationSearch").value.trim());
+        if (view === "transactions") params.set("side", document.getElementById("operationSide").value);
+        const response = await fetch(config.endpoint + "?" + params.toString(), {headers:{"Authorization":"Bearer "+adminToken}});
         const data = await response.json();
         if (!response.ok) throw new Error(data.detail || "Unable to load this module.");
         if (view === "wallets") {
-            target.innerHTML = '<p class="subtitle">Wallets are read-only. Balances change only through recorded simulated trades.</p>' +
+            results.innerHTML = '<p class="subtitle">Wallets are read-only. Balances change only through recorded simulated trades.</p>' +
                 table(["User ID","Email","Available balance","Currency","Assets"], data.wallets.map(x=>[x.user_id,x.email,Number(x.available_balance||0).toFixed(2),x.currency,x.asset_count]));
         } else if (view === "transactions") {
-            target.innerHTML = '<p class="subtitle">Execution mode: simulation only.</p>' +
+            results.innerHTML = '<p class="subtitle">Execution mode: simulation only.</p>' +
                 table(["ID","User","Side","Asset","Quantity","Price","Total","Date"], data.transactions.map(x=>[x.id,x.email,x.side,x.symbol,x.quantity,x.price,x.total,x.created_at]));
         } else if (view === "market") {
             const snap = data.snapshot || {};
-            target.innerHTML = '<div class="detail-grid"><div class="detail-metric"><small>Provider mode</small><strong>'+escapeHtml(snap.mode||"Unknown")+'</strong></div><div class="detail-metric"><small>Source</small><strong>'+escapeHtml(snap.source||"—")+'</strong></div><div class="detail-metric"><small>Assets supported</small><strong>'+data.supported_assets.length+'</strong></div><div class="detail-metric"><small>Execution</small><strong>Simulation only</strong></div></div><div class="warning">Live or cached reference prices do not mean real cryptocurrency is purchased. All platform trades are simulated.</div><div class="detail-section"><h3>Supported assets</h3>'+table(["Symbol"],data.supported_assets.map(x=>[x]))+'</div>';
+            results.innerHTML = '<div class="detail-grid"><div class="detail-metric"><small>Provider mode</small><strong>'+escapeHtml(snap.mode||"Unknown")+'</strong></div><div class="detail-metric"><small>Source</small><strong>'+escapeHtml(snap.source||"—")+'</strong></div><div class="detail-metric"><small>Assets supported</small><strong>'+data.supported_assets.length+'</strong></div><div class="detail-metric"><small>Execution</small><strong>Simulation only</strong></div></div><div class="warning">Live or cached reference prices do not mean real cryptocurrency is purchased. All platform trades are simulated.</div><div class="detail-section"><h3>Supported assets</h3>'+table(["Symbol"],data.supported_assets.map(x=>[x]))+'</div>';
         } else if (view === "trading") {
             const isSuper = (document.getElementById("adminIdentity").textContent||"").toLowerCase()==="super_admin";
-            target.innerHTML = '<div class="detail-grid"><div class="detail-metric"><small>Trading status</small><strong>'+(data.trading_enabled?"Enabled":"Disabled")+'</strong></div><div class="detail-metric"><small>Execution mode</small><strong>Simulation only</strong></div><div class="detail-metric"><small>Last updated</small><strong>'+escapeHtml(data.updated_at||"—")+'</strong></div></div><p>Disabling trading blocks new demo buys and sells. It does not delete balances, holdings or transaction history.</p>'+(isSuper?'<button class="primary-btn" style="max-width:260px;margin-top:8px" id="toggleTrading">'+(data.trading_enabled?"Disable trading":"Enable trading")+'</button>':'<div class="warning">Only Super Admin can change this setting.</div>');
+            results.innerHTML = '<div class="detail-grid"><div class="detail-metric"><small>Trading status</small><strong>'+(data.trading_enabled?"Enabled":"Disabled")+'</strong></div><div class="detail-metric"><small>Execution mode</small><strong>Simulation only</strong></div><div class="detail-metric"><small>Last updated</small><strong>'+escapeHtml(data.updated_at||"—")+'</strong></div></div><p>Disabling trading blocks new demo buys and sells. It does not delete balances, holdings or transaction history.</p>'+(isSuper?'<button class="primary-btn" style="max-width:260px;margin-top:8px" id="toggleTrading">'+(data.trading_enabled?"Disable trading":"Enable trading")+'</button>':'<div class="warning">Only Super Admin can change this setting.</div>');
             const toggle=document.getElementById("toggleTrading");
             if(toggle) toggle.addEventListener("click",async()=>{
                 const enabled=!data.trading_enabled;
@@ -770,13 +781,18 @@ async function loadOperations(view) {
                 } catch(err) { notice.textContent=err.message;notice.classList.remove("hidden");toggle.disabled=false; }
             });
         } else if (view === "audit") {
-            target.innerHTML = table(["ID","Action","Administrator","Target","Details","Date"],data.logs.map(x=>[x.id,x.action,x.admin_email,x.target_type+":"+x.target_id,x.details_json,x.created_at]));
+            results.innerHTML = table(["ID","Action","Administrator","Target","Details","Date"],data.logs.map(x=>[x.id,x.action,x.admin_email,x.target_type+":"+x.target_id,x.details_json,x.created_at]));
         } else if (view === "health") {
-            target.innerHTML = '<div class="detail-grid">'+Object.entries(data).map(([k,v])=>'<div class="detail-metric"><small>'+escapeHtml(k.replaceAll("_"," "))+'</small><strong>'+escapeHtml(v)+'</strong></div>').join("")+'</div>';
+            results.innerHTML = '<div class="detail-grid">'+Object.entries(data).map(([k,v])=>'<div class="detail-metric"><small>'+escapeHtml(k.replaceAll("_"," "))+'</small><strong>'+escapeHtml(v)+'</strong></div>').join("")+'</div>';
         }
+        const searchButton = document.getElementById("operationSearchButton");
+        if (searchButton) searchButton.addEventListener("click", () => loadOperations(view));
     } catch(error) {
-        target.textContent=error.message;
-        if (error.message.toLowerCase().includes("migration")) { notice.textContent="The additive platform-settings migration must be applied to this database before trading controls can be used. No data reset is required.";notice.classList.remove("hidden"); }
+        results.textContent=error.message;
+        if (error.message.toLowerCase().includes("migration") || error.message.toLowerCase().includes("not initialized")) {
+            notice.textContent="The additive platform-settings migration must be applied to this database before trading controls can be used. No data reset is required.";
+            notice.classList.remove("hidden");
+        }
     }
 }
 Object.entries(navViews).forEach(([view,button])=>button.addEventListener("click",()=>setAdminView(view)));
