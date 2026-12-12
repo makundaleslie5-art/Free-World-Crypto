@@ -31,6 +31,22 @@ body {
 
 button, input { font: inherit; }
 
+.user-toolbar { display:flex; gap:12px; flex-wrap:wrap; margin:18px 0; }
+.user-toolbar input { flex:1; min-width:220px; padding:12px 14px; border:1px solid var(--border); border-radius:8px; }
+.secondary-btn { padding:11px 15px; border:1px solid var(--green); border-radius:8px; background:white; color:var(--green); cursor:pointer; font-weight:bold; }
+.table-wrap { overflow-x:auto; background:white; border:1px solid var(--border); border-radius:12px; }
+.users-table { width:100%; border-collapse:collapse; min-width:850px; font-size:13px; }
+.users-table th, .users-table td { padding:14px 12px; text-align:left; border-bottom:1px solid var(--border); }
+.users-table th { color:var(--muted); background:#F8F5EF; font-size:11px; text-transform:uppercase; letter-spacing:.5px; }
+.status-pill { display:inline-block; padding:5px 9px; border-radius:20px; font-size:11px; font-weight:bold; }
+.status-active { background:#E3EFE5; color:#245D34; }
+.status-suspended { background:#F3E3DF; color:#8A3024; }
+.suspend-btn { padding:7px 10px; border:1px solid #9B493D; border-radius:7px; background:white; color:#9B493D; cursor:pointer; font-size:12px; }
+.suspend-btn:disabled { opacity:.45; cursor:not-allowed; }
+.table-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 4px; color:var(--muted); font-size:13px; }
+.empty-state { padding:28px; text-align:center; color:var(--muted); }
+#userMessage { margin:12px 0; font-size:13px; color:var(--brown); }
+
 .hidden { display: none !important; }
 
 /* LOGIN */
@@ -346,8 +362,8 @@ button, input { font: inherit; }
         <div class="brand">FREE WORLD<br>CRYPTO</div>
 
         <div class="side-label">MAIN MENU</div>
-        <button class="nav-item active">Overview</button>
-        <button class="nav-item">User Management</button>
+        <button class="nav-item active" id="overviewNav">Overview</button>
+        <button class="nav-item" id="usersNav">User Management</button>
         <button class="nav-item">Wallet Management</button>
         <button class="nav-item">Transactions</button>
 
@@ -416,6 +432,43 @@ button, input { font: inherit; }
                 Administrative actions must be authorised, recorded and
                 traceable through the platform audit system.
             </p>
+        </section>
+
+        <section id="userManagementView" class="hidden">
+            <header class="topbar">
+                <div>
+                    <h1>User Management</h1>
+                    <p class="subtitle">Search, inspect and manage registered platform accounts.</p>
+                </div>
+                <span class="admin-label">SUPER ADMIN ACCESS</span>
+            </header>
+            <section class="cards">
+                <div class="stat-card"><p>Registered users</p><h2 id="userTotal">—</h2></div>
+                <div class="stat-card"><p>Active accounts</p><h2 id="activeTotal">—</h2></div>
+                <div class="stat-card"><p>Suspended accounts</p><h2 id="suspendedTotal">—</h2></div>
+            </section>
+            <div class="user-toolbar">
+                <input id="userSearch" type="search" placeholder="Search users by email..." autocomplete="off">
+                <button class="secondary-btn" id="searchUsersBtn">Search</button>
+                <button class="secondary-btn" id="refreshUsersBtn">Refresh</button>
+            </div>
+            <div id="userMessage" role="status"></div>
+            <div class="table-wrap">
+                <table class="users-table">
+                    <thead><tr>
+                        <th>ID</th><th>Email</th><th>Registered</th><th>Wallet</th>
+                        <th>Holdings</th><th>Transactions</th><th>Status</th><th>Action</th>
+                    </tr></thead>
+                    <tbody id="usersTableBody"><tr><td colspan="8" class="empty-state">Loading users...</td></tr></tbody>
+                </table>
+            </div>
+            <div class="table-footer">
+                <span id="usersPageInfo">—</span>
+                <div>
+                    <button class="secondary-btn" id="previousUsersPage">Previous</button>
+                    <button class="secondary-btn" id="nextUsersPage">Next</button>
+                </div>
+            </div>
         </section>
     </main>
 </div>
@@ -517,6 +570,139 @@ document.getElementById("logoutButton").addEventListener("click", async () => {
     }
 
     showLogin();
+});
+
+
+const overviewNav = document.getElementById("overviewNav");
+const usersNav = document.getElementById("usersNav");
+const userManagementView = document.getElementById("userManagementView");
+const overviewContent = Array.from(document.querySelectorAll(".main > *")).filter(
+    element => element !== userManagementView
+);
+let usersOffset = 0;
+const usersLimit = 25;
+let usersTotal = 0;
+let usersSearchTimer = null;
+
+function setAdminView(view) {
+    const showUsers = view === "users";
+    userManagementView.classList.toggle("hidden", !showUsers);
+    overviewContent.forEach(element => element.classList.toggle("hidden", showUsers));
+    overviewNav.classList.toggle("active", !showUsers);
+    usersNav.classList.toggle("active", showUsers);
+    if (showUsers) loadUsers();
+}
+
+async function loadUsers() {
+    const body = document.getElementById("usersTableBody");
+    const message = document.getElementById("userMessage");
+    body.innerHTML = '<tr><td colspan="8" class="empty-state">Loading users...</td></tr>';
+    message.textContent = "";
+    try {
+        const params = new URLSearchParams({
+            search: document.getElementById("userSearch").value.trim(),
+            limit: String(usersLimit),
+            offset: String(usersOffset)
+        });
+        const response = await fetch("/admin/users?" + params.toString(), {
+            headers: { "Authorization": "Bearer " + adminToken }
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Could not load users.");
+        usersTotal = data.pagination.total;
+        document.getElementById("userTotal").textContent = usersTotal;
+        document.getElementById("usersPageInfo").textContent =
+            usersTotal ? `Showing ${usersOffset + 1}–${Math.min(usersOffset + data.users.length, usersTotal)} of ${usersTotal}` : "No users found";
+        document.getElementById("previousUsersPage").disabled = usersOffset === 0;
+        document.getElementById("nextUsersPage").disabled = usersOffset + usersLimit >= usersTotal;
+        if (!data.users.length) {
+            body.innerHTML = '<tr><td colspan="8" class="empty-state">No matching users found.</td></tr>';
+            document.getElementById("activeTotal").textContent = "0";
+            document.getElementById("suspendedTotal").textContent = "0";
+            return;
+        }
+        const active = data.users.filter(user => !user.is_suspended).length;
+        const suspended = data.users.filter(user => user.is_suspended).length;
+        document.getElementById("activeTotal").textContent = active;
+        document.getElementById("suspendedTotal").textContent = suspended;
+        body.innerHTML = data.users.map(user => {
+            const status = user.is_suspended
+                ? '<span class="status-pill status-suspended">Suspended</span>'
+                : '<span class="status-pill status-active">Active</span>';
+            const action = user.is_suspended
+                ? '<button class="suspend-btn" disabled>Suspended</button>'
+                : `<button class="suspend-btn" data-suspend-id="${user.id}" data-suspend-email="${encodeURIComponent(user.email)}" ${Number(user.id) === 1 ? "disabled title='Reserved demo account'" : ""}>Suspend</button>`;
+            const registered = user.created_at ? new Date(user.created_at).toLocaleDateString() : "—";
+            const balance = Number(user.available_balance || 0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+            return `<tr>
+                <td>${user.id}</td><td>${escapeHtml(user.email)}</td><td>${registered}</td>
+                <td>${balance} ${escapeHtml(user.currency || "USD")}</td>
+                <td>${user.asset_count}</td><td>${user.transaction_count}</td><td>${status}</td><td>${action}</td>
+            </tr>`;
+        }).join("");
+    } catch (error) {
+        body.innerHTML = '<tr><td colspan="8" class="empty-state">Unable to load user records.</td></tr>';
+        message.textContent = error.message;
+    }
+}
+
+function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, character => ({
+        "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+    })[character]);
+}
+
+usersNav.addEventListener("click", () => setAdminView("users"));
+overviewNav.addEventListener("click", () => setAdminView("overview"));
+document.getElementById("searchUsersBtn").addEventListener("click", () => {
+    usersOffset = 0;
+    loadUsers();
+});
+document.getElementById("refreshUsersBtn").addEventListener("click", loadUsers);
+document.getElementById("userSearch").addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+        usersOffset = 0;
+        loadUsers();
+    }
+});
+document.getElementById("userSearch").addEventListener("input", () => {
+    clearTimeout(usersSearchTimer);
+    usersSearchTimer = setTimeout(() => {
+        usersOffset = 0;
+        loadUsers();
+    }, 350);
+});
+document.getElementById("previousUsersPage").addEventListener("click", () => {
+    usersOffset = Math.max(0, usersOffset - usersLimit);
+    loadUsers();
+});
+document.getElementById("nextUsersPage").addEventListener("click", () => {
+    if (usersOffset + usersLimit < usersTotal) {
+        usersOffset += usersLimit;
+        loadUsers();
+    }
+});
+document.getElementById("usersTableBody").addEventListener("click", async event => {
+    const button = event.target.closest("[data-suspend-id]");
+    if (!button) return;
+    const userId = button.dataset.suspendId;
+    const email = decodeURIComponent(button.dataset.suspendEmail || "");
+    if (!confirm(`Suspend ${email}? This will block the account and revoke its active sessions. User records and wallet balances will remain.`)) return;
+    button.disabled = true;
+    try {
+        const response = await fetch(`/admin/users/${userId}/suspend`, {
+            method: "POST",
+            headers: { "Authorization": "Bearer " + adminToken }
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Account suspension failed.");
+        document.getElementById("userMessage").textContent =
+            `Account suspended. ${data.sessions_revoked} active session(s) revoked.`;
+        await loadUsers();
+    } catch (error) {
+        document.getElementById("userMessage").textContent = error.message;
+        button.disabled = false;
+    }
 });
 
 verifySession();
