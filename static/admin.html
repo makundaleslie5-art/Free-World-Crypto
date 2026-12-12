@@ -740,12 +740,13 @@ async function loadOperations(view) {
     const target = document.getElementById("operationsContent");
     const notice = document.getElementById("operationsNotice");
     const priorSearch = document.getElementById("operationSearch")?.value || "";
+    const priorSide = document.getElementById("operationSide")?.value || "";
     target.textContent = "Loading...";
     notice.classList.add("hidden");
     const searchable = ["wallets", "transactions", "audit"].includes(view);
     const filterMarkup = searchable
         ? '<div class="user-toolbar"><input id="operationSearch" type="search" value="'+escapeHtml(priorSearch)+'" placeholder="Search email, symbol or action..." autocomplete="off">' +
-          (view === "transactions" ? '<select id="operationSide" class="secondary-btn"><option value="">All sides</option><option value="buy">Buy</option><option value="sell">Sell</option></select>' : '') +
+          (view === "transactions" ? '<select id="operationSide" class="secondary-btn"><option value=""'+(priorSide===""?' selected':'')+'>All sides</option><option value="buy"'+(priorSide==="buy"?' selected':'')+'>Buy</option><option value="sell"'+(priorSide==="sell"?' selected':'')+'>Sell</option></select>' : '') +
           '<button class="secondary-btn" id="operationSearchButton">Search</button></div>'
         : '';
     target.innerHTML = filterMarkup + '<div id="operationResults">Loading...</div>';
