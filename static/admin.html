@@ -45,6 +45,18 @@ button, input { font: inherit; }
 .suspend-btn:disabled { opacity:.45; cursor:not-allowed; }
 .table-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 4px; color:var(--muted); font-size:13px; }
 .empty-state { padding:28px; text-align:center; color:var(--muted); }
+.detail-btn { padding:6px 9px; border:1px solid var(--green); border-radius:7px; background:white; color:var(--green); cursor:pointer; font-size:12px; font-weight:bold; }
+.detail-panel { margin-top:20px; padding:22px; background:white; border:1px solid var(--border); border-radius:12px; }
+.detail-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin:16px 0; }
+.detail-metric { padding:13px; background:#F8F5EF; border-radius:8px; }
+.detail-metric small { display:block; color:var(--muted); margin-bottom:6px; }
+.detail-section { margin-top:22px; }
+.detail-section h3 { font-size:15px; }
+.detail-table { width:100%; border-collapse:collapse; font-size:12px; }
+.detail-table th,.detail-table td { padding:10px; text-align:left; border-bottom:1px solid var(--border); }
+.detail-table th { color:var(--muted); text-transform:uppercase; font-size:10px; }
+.detail-header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+
 #userMessage { margin:12px 0; font-size:13px; color:var(--brown); }
 
 .hidden { display: none !important; }
@@ -463,6 +475,10 @@ button, input { font: inherit; }
                 </table>
             </div>
             <div class="table-footer">
+<section id="userDetailPanel" class="detail-panel hidden" aria-live="polite">
+                <div class="detail-header"><div><h2 class="section-title" id="detailTitle">User details</h2><p class="subtitle" id="detailSubtitle"></p></div><button class="secondary-btn" id="closeUserDetail">Close details</button></div>
+                <div id="userDetailContent"></div>
+            </section>
                 <span id="usersPageInfo">—</span>
                 <div>
                     <button class="secondary-btn" id="previousUsersPage">Previous</button>
@@ -635,7 +651,7 @@ async function loadUsers() {
             const registered = user.created_at ? new Date(user.created_at).toLocaleDateString() : "—";
             const balance = Number(user.available_balance || 0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
             return `<tr>
-                <td>${user.id}</td><td>${escapeHtml(user.email)}</td><td>${registered}</td>
+                <td>${user.id}</td><td><button class="detail-btn" data-view-user="${user.id}">${escapeHtml(user.email)}</button></td><td>${registered}</td>
                 <td>${balance} ${escapeHtml(user.currency || "USD")}</td>
                 <td>${user.asset_count}</td><td>${user.transaction_count}</td><td>${status}</td><td>${action}</td>
             </tr>`;
@@ -682,7 +698,47 @@ document.getElementById("nextUsersPage").addEventListener("click", () => {
         loadUsers();
     }
 });
+
+async function viewUserDetails(userId) {
+    const panel = document.getElementById("userDetailPanel");
+    const content = document.getElementById("userDetailContent");
+    panel.classList.remove("hidden");
+    content.textContent = "Loading account details...";
+    panel.scrollIntoView({behavior:"smooth", block:"start"});
+    try {
+        const response = await fetch("/admin/users/" + encodeURIComponent(userId), {headers: {"Authorization":"Bearer " + adminToken}});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Could not load account details.");
+        const user = data.user;
+        document.getElementById("detailTitle").textContent = "User #" + user.id;
+        document.getElementById("detailSubtitle").textContent = user.email;
+        const money = Number(user.available_balance || 0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+        const date = value => value ? new Date(value).toLocaleString() : "—";
+        const holdingsRows = data.holdings.length ? data.holdings.map(item => "<tr><td>"+escapeHtml(item.symbol)+"</td><td>"+Number(item.quantity).toLocaleString(undefined,{maximumFractionDigits:10})+"</td></tr>").join("") : '<tr><td colspan="2">No current holdings.</td></tr>';
+        const txRows = data.transactions.length ? data.transactions.map(item => "<tr><td>"+item.id+"</td><td>"+escapeHtml(item.side)+"</td><td>"+escapeHtml(item.symbol)+"</td><td>"+Number(item.quantity).toLocaleString(undefined,{maximumFractionDigits:10})+"</td><td>$"+Number(item.price).toFixed(2)+"</td><td>$"+Number(item.total).toFixed(2)+"</td><td>"+escapeHtml(date(item.created_at))+"</td></tr>").join("") : '<tr><td colspan="7">No transactions recorded.</td></tr>';
+        const auditRows = data.audit_logs.length ? data.audit_logs.map(item => {
+            let details = item.details_json || "{}";
+            try { details = JSON.stringify(JSON.parse(details)); } catch (_) {}
+            return "<tr><td>"+escapeHtml(item.action)+"</td><td>"+escapeHtml(item.admin_email || "System")+"</td><td>"+escapeHtml(details)+"</td><td>"+escapeHtml(date(item.created_at))+"</td></tr>";
+        }).join("") : '<tr><td colspan="4">No admin audit events recorded for this user.</td></tr>';
+        content.innerHTML = `
+            <div class="detail-grid">
+                <div class="detail-metric"><small>Account status</small><strong>${user.is_suspended ? "Suspended" : "Active"}</strong></div>
+                <div class="detail-metric"><small>Registered</small><strong>${escapeHtml(date(user.created_at))}</strong></div>
+                <div class="detail-metric"><small>Available wallet balance</small><strong>${money} ${escapeHtml(user.currency || "USD")}</strong></div>
+                <div class="detail-metric"><small>Current assets</small><strong>${data.holdings.length}</strong></div>
+                <div class="detail-metric"><small>Transactions displayed</small><strong>${data.transactions.length} (latest 50)</strong></div>
+            </div>
+            <div class="detail-section"><h3>Crypto holdings</h3><div class="table-wrap"><table class="detail-table"><thead><tr><th>Asset</th><th>Quantity</th></tr></thead><tbody>${holdingsRows}</tbody></table></div></div>
+            <div class="detail-section"><h3>Transaction history (latest 50)</h3><div class="table-wrap"><table class="detail-table"><thead><tr><th>ID</th><th>Side</th><th>Asset</th><th>Quantity</th><th>Price</th><th>Total</th><th>Date</th></tr></thead><tbody>${txRows}</tbody></table></div></div>
+            <div class="detail-section"><h3>Administrative audit history (latest 50)</h3><div class="table-wrap"><table class="detail-table"><thead><tr><th>Action</th><th>Administrator</th><th>Details</th><th>Date</th></tr></thead><tbody>${auditRows}</tbody></table></div></div>`;
+    } catch (error) { content.textContent = error.message; }
+}
+document.getElementById("closeUserDetail").addEventListener("click", () => document.getElementById("userDetailPanel").classList.add("hidden"));
+
 document.getElementById("usersTableBody").addEventListener("click", async event => {
+    const viewButton = event.target.closest("[data-view-user]");
+    if (viewButton) { await viewUserDetails(viewButton.dataset.viewUser); return; }
     const button = event.target.closest("[data-suspend-id]");
     if (!button) return;
     const userId = button.dataset.suspendId;
