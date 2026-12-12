@@ -455,6 +455,36 @@ def admin_list_users(
 
 
 
+@app.get("/admin/users/{user_id}")
+def admin_user_detail(user_id: int, admin: dict = Depends(require_admin)):
+    with get_connection() as connection:
+        user = connection.execute("""
+            SELECT u.id, u.email, u.created_at, u.is_suspended,
+                   COALESCE(w.available_balance, 0) AS available_balance,
+                   COALESCE(w.currency, 'USD') AS currency
+            FROM users u LEFT JOIN user_wallets w ON w.user_id = u.id
+            WHERE u.id = ?
+        """, (user_id,)).fetchone()
+        if user is None:
+            raise HTTPException(status_code=404, detail="User not found.")
+        holdings = connection.execute("""
+            SELECT symbol, quantity FROM user_holdings
+            WHERE user_id = ? AND quantity > 0 ORDER BY symbol
+        """, (user_id,)).fetchall()
+        transactions = connection.execute("""
+            SELECT id, side, symbol, quantity, price, total, created_at
+            FROM user_transactions WHERE user_id = ? ORDER BY id DESC LIMIT 50
+        """, (user_id,)).fetchall()
+        audit_logs = connection.execute("""
+            SELECT l.id, l.action, l.details_json, l.created_at, a.email AS admin_email
+            FROM admin_audit_logs l LEFT JOIN admin_users a ON a.id = l.actor_admin_id
+            WHERE l.target_type = 'user' AND l.target_id = ?
+            ORDER BY l.id DESC LIMIT 50
+        """, (str(user_id),)).fetchall()
+    return {"user": dict(user), "holdings": [dict(row) for row in holdings],
+            "transactions": [dict(row) for row in transactions],
+            "audit_logs": [dict(row) for row in audit_logs]}
+
 @app.post("/admin/users/{user_id}/suspend")
 def admin_suspend_user(
     user_id: int,
