@@ -13,6 +13,7 @@ from app.services.trading import PRICES, buy, sell, get_wallet
 from app.services.market_data import get_market_snapshot, get_trade_price
 from app.services.historical_market import get_historical_chart, get_market_overview
 from app.services.live_market import live_market_feed
+from app.routers.admin_operations import router as admin_operations_router
 from app.services.admin_auth import (
     verify_admin_password,
     issue_admin_session,
@@ -20,6 +21,7 @@ from app.services.admin_auth import (
 )
 
 app = FastAPI(title="Free World Crypto", description="Crypto trading simulation platform API", version="0.5.0")
+app.include_router(admin_operations_router)
 
 
 def hash_password(password: str) -> str:
@@ -265,8 +267,18 @@ def wallet(user: dict = __import__('fastapi').Depends(require_user)):
 
 
 
+def require_trading_enabled():
+    with get_connection() as connection:
+        try:
+            row = connection.execute("SELECT setting_value FROM platform_settings WHERE setting_key = ?", ("trading_enabled",)).fetchone()
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="Platform trading controls are not initialized.") from error
+    if row is None or str(row["setting_value"]).lower() not in ("1", "true", "enabled", "on"):
+        raise HTTPException(status_code=423, detail="Trading is temporarily disabled by the platform administrator.")
+
 @app.post("/trade/buy")
 def buy_crypto(request: TradeRequest, user: dict = __import__('fastapi').Depends(require_user)):
+    require_trading_enabled()
     with get_connection() as connection:
         row = connection.execute("SELECT funds_password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
     if not row or not verify_password(request.funds_password, row["funds_password_hash"]):
@@ -281,6 +293,7 @@ def buy_crypto(request: TradeRequest, user: dict = __import__('fastapi').Depends
 
 @app.post("/trade/sell")
 def sell_crypto(request: TradeRequest, user: dict = __import__('fastapi').Depends(require_user)):
+    require_trading_enabled()
     with get_connection() as connection:
         row = connection.execute("SELECT funds_password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
     if not row or not verify_password(request.funds_password, row["funds_password_hash"]):
