@@ -376,14 +376,14 @@ button, input { font: inherit; }
         <div class="side-label">MAIN MENU</div>
         <button class="nav-item active" id="overviewNav">Overview</button>
         <button class="nav-item" id="usersNav">User Management</button>
-        <button class="nav-item">Wallet Management</button>
-        <button class="nav-item">Transactions</button>
+        <button class="nav-item" id="walletsNav">Wallet Management</button>
+        <button class="nav-item" id="transactionsNav">Transactions</button>
 
         <div class="side-label">PLATFORM CONTROL</div>
-        <button class="nav-item">Market Management</button>
-        <button class="nav-item">Trading Controls</button>
-        <button class="nav-item">Audit Logs</button>
-        <button class="nav-item">System Health</button>
+        <button class="nav-item" id="marketNav">Market Management</button>
+        <button class="nav-item" id="tradingNav">Trading Controls</button>
+        <button class="nav-item" id="auditNav">Audit Logs</button>
+        <button class="nav-item" id="healthNav">System Health</button>
 
         <div class="sidebar-footer">
             Authorised administration only
@@ -485,6 +485,11 @@ button, input { font: inherit; }
                     <button class="secondary-btn" id="nextUsersPage">Next</button>
                 </div>
             </div>
+        </section>
+        <section id="operationsView" class="hidden">
+            <header class="topbar"><div><h1 id="operationsTitle">Operations</h1><p class="subtitle" id="operationsSubtitle">Read-only platform operations</p></div><button class="secondary-btn" id="refreshOperations">Refresh</button></header>
+            <div id="operationsNotice" class="warning hidden"></div>
+            <div id="operationsContent"></div>
         </section>
     </main>
 </div>
@@ -592,21 +597,35 @@ document.getElementById("logoutButton").addEventListener("click", async () => {
 const overviewNav = document.getElementById("overviewNav");
 const usersNav = document.getElementById("usersNav");
 const userManagementView = document.getElementById("userManagementView");
+const operationsView = document.getElementById("operationsView");
 const overviewContent = Array.from(document.querySelectorAll(".main > *")).filter(
-    element => element !== userManagementView
+    element => element !== userManagementView && element !== operationsView
 );
+const navViews = {
+    overview: overviewNav, users: usersNav,
+    wallets: document.getElementById("walletsNav"),
+    transactions: document.getElementById("transactionsNav"),
+    market: document.getElementById("marketNav"),
+    trading: document.getElementById("tradingNav"),
+    audit: document.getElementById("auditNav"),
+    health: document.getElementById("healthNav")
+};
+let activeView = "overview";
 let usersOffset = 0;
 const usersLimit = 25;
 let usersTotal = 0;
 let usersSearchTimer = null;
 
 function setAdminView(view) {
-    const showUsers = view === "users";
-    userManagementView.classList.toggle("hidden", !showUsers);
-    overviewContent.forEach(element => element.classList.toggle("hidden", showUsers));
-    overviewNav.classList.toggle("active", !showUsers);
-    usersNav.classList.toggle("active", showUsers);
-    if (showUsers) loadUsers();
+    activeView = view;
+    const isUsers = view === "users";
+    const isOperations = !["overview", "users"].includes(view);
+    userManagementView.classList.toggle("hidden", !isUsers);
+    operationsView.classList.toggle("hidden", !isOperations);
+    overviewContent.forEach(element => element.classList.toggle("hidden", view !== "overview"));
+    Object.entries(navViews).forEach(([key, button]) => button.classList.toggle("active", key === view));
+    if (isUsers) loadUsers();
+    if (isOperations) loadOperations(view);
 }
 
 async function loadUsers() {
@@ -698,6 +717,70 @@ document.getElementById("nextUsersPage").addEventListener("click", () => {
         loadUsers();
     }
 });
+
+const operationConfig = {
+    wallets: {title:"Wallet Management", subtitle:"Read-only balances and holdings", endpoint:"/admin/wallets"},
+    transactions: {title:"Transactions", subtitle:"Recorded simulated buy and sell activity", endpoint:"/admin/transactions"},
+    market: {title:"Market Management", subtitle:"Reference price and provider status", endpoint:"/admin/market"},
+    trading: {title:"Trading Controls", subtitle:"Platform-wide demo trading availability", endpoint:"/admin/operations/settings"},
+    audit: {title:"Audit Logs", subtitle:"Immutable administrator activity history", endpoint:"/admin/audit-logs"},
+    health: {title:"System Health", subtitle:"Safe service and database diagnostics", endpoint:"/admin/system-health"}
+};
+function table(headers, rows) {
+    return '<div class="table-wrap"><table class="detail-table"><thead><tr>' +
+        headers.map(h => '<th>'+escapeHtml(h)+'</th>').join('') +
+        '</tr></thead><tbody>' + (rows.length ? rows.map(row => '<tr>'+row.map(v=>'<td>'+escapeHtml(v ?? "—")+'</td>').join('')+'</tr>').join('') : '<tr><td colspan="'+headers.length+'">No records found.</td></tr>') +
+        '</tbody></table></div>';
+}
+async function loadOperations(view) {
+    const config = operationConfig[view];
+    if (!config) return;
+    document.getElementById("operationsTitle").textContent = config.title;
+    document.getElementById("operationsSubtitle").textContent = config.subtitle;
+    const target = document.getElementById("operationsContent");
+    const notice = document.getElementById("operationsNotice");
+    target.textContent = "Loading...";
+    notice.classList.add("hidden");
+    try {
+        const response = await fetch(config.endpoint, {headers:{"Authorization":"Bearer "+adminToken}});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Unable to load this module.");
+        if (view === "wallets") {
+            target.innerHTML = '<p class="subtitle">Wallets are read-only. Balances change only through recorded simulated trades.</p>' +
+                table(["User ID","Email","Available balance","Currency","Assets"], data.wallets.map(x=>[x.user_id,x.email,Number(x.available_balance||0).toFixed(2),x.currency,x.asset_count]));
+        } else if (view === "transactions") {
+            target.innerHTML = '<p class="subtitle">Execution mode: simulation only.</p>' +
+                table(["ID","User","Side","Asset","Quantity","Price","Total","Date"], data.transactions.map(x=>[x.id,x.email,x.side,x.symbol,x.quantity,x.price,x.total,x.created_at]));
+        } else if (view === "market") {
+            const snap = data.snapshot || {};
+            target.innerHTML = '<div class="detail-grid"><div class="detail-metric"><small>Provider mode</small><strong>'+escapeHtml(snap.mode||"Unknown")+'</strong></div><div class="detail-metric"><small>Source</small><strong>'+escapeHtml(snap.source||"—")+'</strong></div><div class="detail-metric"><small>Assets supported</small><strong>'+data.supported_assets.length+'</strong></div><div class="detail-metric"><small>Execution</small><strong>Simulation only</strong></div></div><div class="warning">Live or cached reference prices do not mean real cryptocurrency is purchased. All platform trades are simulated.</div><div class="detail-section"><h3>Supported assets</h3>'+table(["Symbol"],data.supported_assets.map(x=>[x]))+'</div>';
+        } else if (view === "trading") {
+            const isSuper = (document.getElementById("adminIdentity").textContent||"").toLowerCase()==="super_admin";
+            target.innerHTML = '<div class="detail-grid"><div class="detail-metric"><small>Trading status</small><strong>'+(data.trading_enabled?"Enabled":"Disabled")+'</strong></div><div class="detail-metric"><small>Execution mode</small><strong>Simulation only</strong></div><div class="detail-metric"><small>Last updated</small><strong>'+escapeHtml(data.updated_at||"—")+'</strong></div></div><p>Disabling trading blocks new demo buys and sells. It does not delete balances, holdings or transaction history.</p>'+(isSuper?'<button class="primary-btn" style="max-width:260px;margin-top:8px" id="toggleTrading">'+(data.trading_enabled?"Disable trading":"Enable trading")+'</button>':'<div class="warning">Only Super Admin can change this setting.</div>');
+            const toggle=document.getElementById("toggleTrading");
+            if(toggle) toggle.addEventListener("click",async()=>{
+                const enabled=!data.trading_enabled;
+                if(!confirm((enabled?"Enable":"Disable")+" platform demo trading?")) return;
+                toggle.disabled=true;
+                try {
+                    const res=await fetch("/admin/operations/trading",{method:"PUT",headers:{"Authorization":"Bearer "+adminToken,"Content-Type":"application/json"},body:JSON.stringify({enabled})});
+                    const result=await res.json();
+                    if(!res.ok) throw new Error(result.detail||"Could not update trading status.");
+                    loadOperations("trading");
+                } catch(err) { notice.textContent=err.message;notice.classList.remove("hidden");toggle.disabled=false; }
+            });
+        } else if (view === "audit") {
+            target.innerHTML = table(["ID","Action","Administrator","Target","Details","Date"],data.logs.map(x=>[x.id,x.action,x.admin_email,x.target_type+":"+x.target_id,x.details_json,x.created_at]));
+        } else if (view === "health") {
+            target.innerHTML = '<div class="detail-grid">'+Object.entries(data).map(([k,v])=>'<div class="detail-metric"><small>'+escapeHtml(k.replaceAll("_"," "))+'</small><strong>'+escapeHtml(v)+'</strong></div>').join("")+'</div>';
+        }
+    } catch(error) {
+        target.textContent=error.message;
+        if (error.message.toLowerCase().includes("migration")) { notice.textContent="The additive platform-settings migration must be applied to this database before trading controls can be used. No data reset is required.";notice.classList.remove("hidden"); }
+    }
+}
+Object.entries(navViews).forEach(([view,button])=>button.addEventListener("click",()=>setAdminView(view)));
+document.getElementById("refreshOperations").addEventListener("click",()=>loadOperations(activeView));
 
 async function viewUserDetails(userId) {
     const panel = document.getElementById("userDetailPanel");
