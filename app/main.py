@@ -3,10 +3,12 @@ import os
 import hashlib
 import hmac
 import secrets
+from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Header, WebSocket, WebSocketDisconnect, Depends
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from app.core.database import initialize_database, get_connection, DATABASE_PATH
+from app.core.db_adapter import database_backend
 from app.services.trading import PRICES, buy, sell, get_wallet
 from app.services.market_data import get_market_snapshot, get_trade_price
 from app.services.historical_market import get_historical_chart, get_market_overview
@@ -54,6 +56,10 @@ def require_user(authorization: str | None = Header(default=None)) -> dict:
     token = authorization[7:].strip()
     token_hash = hashlib.sha256(token.encode()).hexdigest()
 
+    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+    if database_backend() == "sqlite":
+        cutoff = cutoff.strftime("%Y-%m-%d %H:%M:%S")
+
     with get_connection() as connection:
         row = connection.execute(
             """
@@ -61,9 +67,9 @@ def require_user(authorization: str | None = Header(default=None)) -> dict:
             FROM auth_sessions
             JOIN users ON users.id = auth_sessions.user_id
             WHERE auth_sessions.token_hash = ?
-              AND auth_sessions.created_at >= datetime('now', '-30 days')
+              AND auth_sessions.created_at >= ?
             """,
-            (token_hash,),
+            (token_hash, cutoff),
         ).fetchone()
 
     if row is None:
@@ -177,8 +183,19 @@ def register(request: RegisterRequest):
         existing = connection.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
         if existing:
             raise HTTPException(status_code=409, detail="An account with this email already exists.")
-        cursor = connection.execute("INSERT INTO users (email, login_password_hash, funds_password_hash) VALUES (?, ?, ?)", (email, hash_password(request.login_password), hash_password(request.funds_password)))
-        user_id = cursor.lastrowid
+        cursor = connection.execute(
+            """
+            INSERT INTO users (email, login_password_hash, funds_password_hash)
+            VALUES (?, ?, ?)
+            RETURNING id
+            """,
+            (
+                email,
+                hash_password(request.login_password),
+                hash_password(request.funds_password),
+            ),
+        )
+        user_id = cursor.fetchone()["id"]
         connection.execute("INSERT INTO user_wallets (user_id, available_balance) VALUES (?, 10000.00)", (user_id,))
     token = issue_session(user_id)
     return {"message": "Account created successfully. Your demo wallet is ready.", "token": token, "user": {"id": user_id, "email": email}}
@@ -387,18 +404,20 @@ def admin_list_users(
 
     search = search.strip()
 
+    email_operator = "ILIKE" if database_backend() == "postgresql" else "LIKE"
+
     with get_connection() as connection:
         total = connection.execute(
-            """
+            f"""
             SELECT COUNT(*) AS total
             FROM users
-            WHERE email LIKE ?
+            WHERE email {email_operator} ?
             """,
             (f"%{search}%",),
         ).fetchone()["total"]
 
         users = connection.execute(
-            """
+            f"""
             SELECT
                 u.id,
                 u.email,
@@ -418,7 +437,7 @@ def admin_list_users(
                 ) AS transaction_count
             FROM users u
             LEFT JOIN user_wallets w ON w.user_id = u.id
-            WHERE u.email LIKE ?
+            WHERE u.email {email_operator} ?
             ORDER BY u.id DESC
             LIMIT ? OFFSET ?
             """,
@@ -461,7 +480,7 @@ def admin_suspend_user(
             SELECT id, email, is_suspended
             FROM users
             WHERE id = ?
-            """,
+            """ + (" FOR UPDATE" if database_backend() == "postgresql" else ""),
             (user_id,),
         ).fetchone()
 
@@ -482,14 +501,20 @@ def admin_suspend_user(
             (user_id,),
         )
 
+        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        revoked_at = datetime(2000, 1, 1, tzinfo=timezone.utc)
+        if database_backend() == "sqlite":
+            cutoff = cutoff.strftime("%Y-%m-%d %H:%M:%S")
+            revoked_at = "2000-01-01 00:00:00"
+
         revoked = connection.execute(
             """
             UPDATE auth_sessions
-            SET created_at = '2000-01-01 00:00:00'
+            SET created_at = ?
             WHERE user_id = ?
-              AND created_at >= datetime('now', '-30 days')
+              AND created_at >= ?
             """,
-            (user_id,),
+            (revoked_at, user_id, cutoff),
         )
 
         revoked_sessions = revoked.rowcount
@@ -550,27 +575,41 @@ def admin_diagnostic(
             (email,),
         ).fetchone()
 
-        admin_count = connection.execute(
-            "SELECT COUNT(*) FROM admin_users"
-        ).fetchone()[0]
+        table_names = [
+            "users",
+            "user_wallets",
+            "user_holdings",
+            "user_transactions",
+            "admin_users",
+            "admin_sessions",
+            "admin_audit_logs",
+        ]
+        table_counts = {}
+        for table in table_names:
+            table_counts[table] = connection.execute(
+                f'SELECT COUNT(*) AS count FROM "{table}"'
+            ).fetchone()["count"]
 
-    if admin is None:
-        return {
-            "database_exists": DATABASE_PATH.is_file(),
-            "database_size_bytes": DATABASE_PATH.stat().st_size if DATABASE_PATH.is_file() else 0,
-            "admin_count": admin_count,
-            "admin_found": False,
-        }
-
-    stored = admin["password_hash"]
+    stored = admin["password_hash"] if admin is not None else None
     scheme = stored.split("$", 1)[0] if stored else "missing"
 
+    backend = database_backend()
+    sqlite_database_exists = (
+        backend == "sqlite" and DATABASE_PATH.is_file()
+    )
+
     return {
-        "database_exists": DATABASE_PATH.is_file(),
-        "database_size_bytes": DATABASE_PATH.stat().st_size if DATABASE_PATH.is_file() else 0,
-        "admin_count": admin_count,
-        "admin_found": True,
-        "admin_active": bool(admin["is_active"]),
+        "database_backend": backend,
+        "database_exists": True,
+        "database_size_bytes": (
+            DATABASE_PATH.stat().st_size if sqlite_database_exists else None
+        ),
+        "admin_count": table_counts["admin_users"],
+        "table_counts": table_counts,
+        "admin_found": admin is not None,
+        "admin_active": bool(admin["is_active"]) if admin is not None else False,
         "hash_scheme": scheme,
-        "password_matches": verify_admin_password(request.password, stored),
+        "password_matches": (
+            verify_admin_password(request.password, stored) if stored else False
+        ),
     }

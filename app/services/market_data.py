@@ -25,7 +25,14 @@ def _load_local_env():
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+        key = key.strip()
+
+        # DATABASE_URL must be explicitly supplied by the runtime.
+        # Do not silently switch local development or tests to PostgreSQL.
+        if key == "DATABASE_URL":
+            continue
+
+        os.environ.setdefault(key, value.strip().strip("\"'"))
 
 _load_local_env()
 COIN_IDS = {

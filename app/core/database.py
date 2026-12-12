@@ -2,11 +2,21 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+from app.core.db_adapter import (
+    database_backend,
+    get_connection as adapter_get_connection,
+)
+
 DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "free_world.db"
 
 
 @contextmanager
 def get_connection():
+    if database_backend() == "postgresql":
+        with adapter_get_connection() as connection:
+            yield connection
+        return
+
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DATABASE_PATH, timeout=10)
     connection.row_factory = sqlite3.Row
@@ -22,6 +32,11 @@ def get_connection():
 
 
 def initialize_database():
+    # PostgreSQL schema creation and data migration are explicit operations.
+    # Never seed or modify PostgreSQL during ordinary application startup.
+    if database_backend() == "postgresql":
+        return
+
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     with get_connection() as connection:
         # Legacy tables are retained so existing installations can be upgraded safely.

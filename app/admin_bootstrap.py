@@ -28,8 +28,8 @@ def main():
 
     with get_connection() as connection:
         existing = connection.execute(
-            "SELECT COUNT(*) FROM admin_users"
-        ).fetchone()[0]
+            "SELECT COUNT(*) AS count FROM admin_users"
+        ).fetchone()["count"]
 
     if existing:
         print("An admin account already exists. Bootstrap is disabled.")

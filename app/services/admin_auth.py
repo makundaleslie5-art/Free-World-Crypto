@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Header, HTTPException
 
 from app.core.database import get_connection
+from app.core.db_adapter import database_backend
 def verify_admin_password(password: str, stored: str) -> bool:
     try:
         scheme, salt, digest = stored.split("$", 2)
@@ -31,9 +32,9 @@ def issue_admin_session(admin_id: int) -> str:
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
 
-    expires_at = (
-        datetime.now(timezone.utc) + timedelta(hours=8)
-    ).isoformat()
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=8)
+    if database_backend() == "sqlite":
+        expires_at = expires_at.isoformat()
 
     with get_connection() as connection:
         connection.execute(
@@ -79,7 +80,14 @@ def require_admin(
               AND admin_sessions.expires_at > ?
               AND admin_users.is_active = 1
             """,
-            (token_hash, datetime.now(timezone.utc).isoformat()),
+            (
+                token_hash,
+                (
+                    datetime.now(timezone.utc).isoformat()
+                    if database_backend() == "sqlite"
+                    else datetime.now(timezone.utc)
+                ),
+            ),
         ).fetchone()
 
     if row is None:
