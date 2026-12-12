@@ -636,7 +636,7 @@ def one_time_admin_bootstrap(
         raise HTTPException(status_code=503, detail="Bootstrap is only available on the production database.")
 
     email = request.email.strip().lower()
-    if not __import__("re").fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if not __import__("re").fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(status_code=422, detail="Enter a valid email address.")
 
     with get_connection() as connection:
