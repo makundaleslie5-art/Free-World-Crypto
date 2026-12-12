@@ -93,19 +93,6 @@ def initialize_database():
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
 
-        # SQLite development and test databases receive the safe default locally.
-        # PostgreSQL remains governed by the explicit migration script.
-        connection.execute("""CREATE TABLE IF NOT EXISTS platform_settings (
-            setting_key TEXT PRIMARY KEY,
-            setting_value TEXT NOT NULL,
-            updated_by_admin_id INTEGER NULL REFERENCES admin_users(id) ON DELETE RESTRICT,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )""")
-        connection.execute("""
-            INSERT OR IGNORE INTO platform_settings (setting_key, setting_value)
-            VALUES ('trading_enabled', 'true')
-        """)
-
         connection.execute("""CREATE TABLE IF NOT EXISTS admin_users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             email TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -117,6 +104,19 @@ def initialize_database():
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             last_login_at TEXT
         )""")
+
+        # Create admin_users before platform_settings because SQLite validates the
+        # referenced table when the settings table is created.
+        connection.execute("""CREATE TABLE IF NOT EXISTS platform_settings (
+            setting_key TEXT PRIMARY KEY,
+            setting_value TEXT NOT NULL,
+            updated_by_admin_id INTEGER NULL REFERENCES admin_users(id) ON DELETE RESTRICT,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""")
+        connection.execute("""
+            INSERT OR IGNORE INTO platform_settings (setting_key, setting_value)
+            VALUES ('trading_enabled', 'true')
+        """)
 
         connection.execute("""CREATE TABLE IF NOT EXISTS admin_sessions (
             token_hash TEXT PRIMARY KEY,
